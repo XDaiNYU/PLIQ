@@ -93,7 +93,14 @@ def _run_tmscore_row(
         resolve_tmscore_protein_paths,
     )
 
-    root = resolve_edockq_root(edockq_root)
+    try:
+        root = resolve_edockq_root(edockq_root)
+    except FileNotFoundError:
+        if edockq_root is not None:
+            raise
+        # Single-pose runs need no data root: use PLIQ_TM_EXE or the bundled TMscore.cpp built in the
+        # user cache (same lookup as `pliq info`).
+        root = Path.cwd()
     tm_dir, tm_cpp, tm_exe, compile_tm = resolve_tmscore_paths(root)
     if compile_tm:
         _compile_tmscore(tm_dir, tm_cpp, tm_exe)

@@ -32,5 +32,5 @@ jobs:
           python -c "import pliq; import pliq_edockq_scoring; print('ok', pliq.__version__)"
 
       - name: Run tests
-        run: pytest tests/ -q --ignore=tests/consistency_harness.py
+        run: pytest tests/ -q
         continue-on-error: true

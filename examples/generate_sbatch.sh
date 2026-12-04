@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
 # =============================================================================
-# PLIQ ver5 SBATCH generator (port of pliq_ver4/generate_casp15_task.sh).
+# PLIQ SBATCH generator.
 #
 # Slices each dataset listed in run_jobs.csv into ROWS_PER_SLICE-sized chunks and
-# writes one SBATCH per slice (patched from task_e_DockQ_ver5_template.SBATCH),
+# writes one SBATCH per slice (patched from pliq_task_template.SBATCH),
 # plus submit_all.sh and .csv_index.tsv.
 #
 # Layout on HPC:
 #   <root>/
-#     pliq_ver5_refined/                 <- this package (PLIQ_RUN_ROOT, `import pliq`)
+#     PLIQ/                              <- this repository (PLIQ_RUN_ROOT, `import pliq`)
 #     <DATA_UPLOAD_DIR>/run_jobs.csv     <- datasets to score
 #
 # Usage:
-#   cd .../pliq_ver5_refined/examples
+#   cd <root>/PLIQ/examples
 #   ./generate_sbatch.sh
 #   bash submit_all.sh
 #
 # Only one dataset:
-#   JOB_NAME=alphafold3_casp15_raw ./generate_sbatch.sh
+#   JOB_NAME=<job_name in run_jobs.csv> ./generate_sbatch.sh
 #
 # Env vars:
-#   HPC_ROOT          default /scratch/xd638/vast_xd638/2025_eDockQ/posebench_CASP15
-#   PLIQ_RUN_ROOT     python run dir (dir where `import pliq` works)
+#   HPC_ROOT          <root> above (default: two levels above this script)
+#   PLIQ_RUN_ROOT     python run dir (dir where `import pliq` works; default: this repository)
 #   LOCAL_POSEBENCH   local mirror prefix to rewrite into HPC paths
-#   DATA_UPLOAD_DIR   data package folder name (contains run_jobs.csv)
+#   DATA_UPLOAD_DIR   data package folder name (contains run_jobs.csv; default data_upload)
 #   ROWS_PER_SLICE    default 5
 #   N_MODELS          default 20
 #   CLEAN_OLD=1       remove old tasks_* before generating (default 1)
@@ -34,13 +34,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${HPC_WORK_DIR:-$SCRIPT_DIR}"
 
-HPC_ROOT="${HPC_ROOT:-/scratch/xd638/vast_xd638/2025_eDockQ/posebench_CASP15}"
-PLIQ_RUN_ROOT="${PLIQ_RUN_ROOT:-/scratch/xd638/vast_xd638/2025_eDockQ/Posebusters/pliq_ver5_refined}"
+HPC_ROOT="${HPC_ROOT:-$(cd "${SCRIPT_DIR}/../.." && pwd)}"
+PLIQ_RUN_ROOT="${PLIQ_RUN_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 LOCAL_POSEBENCH="${LOCAL_POSEBENCH:-}"
-DATA_UPLOAD_DIR="${DATA_UPLOAD_DIR:-hpc_upload_pliq_casp15_20260608}"
+DATA_UPLOAD_DIR="${DATA_UPLOAD_DIR:-data_upload}"
 
 RUN_JOBS_CSV="${RUN_JOBS_CSV:-${HPC_ROOT}/${DATA_UPLOAD_DIR}/run_jobs.csv}"
-TEMPLATE_FILE="${TEMPLATE_FILE:-task_e_DockQ_ver5_template.SBATCH}"
+TEMPLATE_FILE="${TEMPLATE_FILE:-pliq_task_template.SBATCH}"
 ROWS_PER_SLICE="${ROWS_PER_SLICE:-5}"
 N_MODELS="${N_MODELS:-20}"
 JOB_NAME_FILTER="${JOB_NAME:-}"
@@ -67,7 +67,7 @@ if [[ ! -f "$TEMPLATE_FILE" ]]; then
 fi
 
 echo "=============================================================================="
-echo "PLIQ ver5 SBATCH generator"
+echo "PLIQ SBATCH generator"
 echo "  work dir:        $(pwd)"
 echo "  HPC root:        ${HPC_ROOT}"
 echo "  PLIQ_RUN_ROOT:   ${PLIQ_RUN_ROOT}"
@@ -109,7 +109,7 @@ def to_hpc(p: str) -> str:
     if DATA_UPLOAD_DIR in p:
         idx = p.find(DATA_UPLOAD_DIR)
         return f"{HPC_ROOT}/{p[idx:]}"
-    if p.startswith(LOCAL_POSEBENCH):
+    if LOCAL_POSEBENCH and p.startswith(LOCAL_POSEBENCH):
         suffix = p[len(LOCAL_POSEBENCH):].lstrip("/")
         return f"{HPC_ROOT}/{suffix}"
     return p
@@ -158,7 +158,7 @@ if CLEAN_OLD:
 submit_lines = [
     "#!/bin/bash",
     "set -euo pipefail",
-    'echo "submitting PLIQ ver5 SBATCH..."',
+    'echo "submitting PLIQ SBATCH jobs..."',
     "",
 ]
 total = 0
@@ -205,7 +205,7 @@ with Path(RUN_JOBS_CSV).open(newline="", encoding="utf-8") as f:
         s = 0
         while s < n_cases:
             e = min(s + ROWS_PER_SLICE, n_cases)
-            out_csv = f"tasks_{job_name}/e-DockQ_stepwise_{c:02d}.csv"
+            out_csv = f"tasks_{job_name}/pliq_stepwise_{c:02d}.csv"
             per_model = f"tasks_{job_name}/per_model_{c:02d}"
             index_rows.append(f"{job_name}\t{c:02d}\t{s}\t{e}\t{out_csv}\n")
 

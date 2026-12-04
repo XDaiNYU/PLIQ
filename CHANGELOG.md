@@ -4,6 +4,33 @@ All notable changes to **PLIQ** are documented here.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.1] — 2026-12-04
+
+The default computation and the default score are unchanged.
+
+### Fixed
+
+- **Single-pose runs without a data root**: `run_pliq_from_pdbs` needed a `data_posebusters/` folder above the
+  package to find TM-score, so in a fresh clone TM-score was skipped and no `pliq` was computed (e.g.
+  `examples/7ZU2_DHT_model15/run_example.py`). It now uses `PLIQ_TM_EXE` or the bundled `TMscore.cpp` built in
+  the user cache, as `pliq info` does.
+- **`generate_sbatch.sh`**: with `LOCAL_POSEBENCH` unset (the default), every input path was prefixed with
+  `HPC_ROOT`.
+- The outputs of the bundled example (`examples/7ZU2_DHT_model15/pliq_result_*.csv`) were regenerated with this
+  version. All summary scores are unchanged (`pliq` = 0.928); `binana_h_mode` now shows the default `strip_all`.
+
+### Changed
+
+- `examples/pliq_task_template.SBATCH` replaces `task_e_DockQ_ver5_template.SBATCH`. It uses placeholder paths
+  and the default settings (the old template passed the legacy `--binana-obabel-ph 7.4`).
+  `generate_sbatch.sh` defaults no longer point to the authors' cluster paths.
+
+### Removed
+
+- Development material from versions 0.5–0.6 that the package does not use: `reports/pliq_ver5_report_*.md`;
+  five validation and debugging scripts in `scripts/`; and, in `tests/`, the ver5 consistency harness, its
+  baselines, two spot-check tables, and the `verify_*.py` checks.
+
 ## [0.8.0] — 2026-11-29 (PLIQ ver8)
 
 Starts from 0.7.0 and also includes the changes of 0.6.3, which was released in parallel.

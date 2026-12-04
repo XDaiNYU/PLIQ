@@ -50,7 +50,7 @@ In `examples/`:
 
 | File | Purpose |
 |------|---------|
-| SBATCH job template | Edit account, singularity, conda env |
+| `pliq_task_template.SBATCH` | SBATCH job template; edit account, environment activation, and paths |
 | `generate_sbatch.sh` | Slice `run_jobs.csv` into per-chunk SBATCH + `submit_all.sh` |
 
 On HPC:

@@ -381,7 +381,7 @@ Most users: **skip the above** and run `pliq compile-tmscore` once.
 
 
 ```bash
-e# data root = the folder that contains data_posebusters/
+# data root = the folder that contains data_posebusters/
 pliq run-all --output-dir ./pliq_runs/out
 ```
 
@@ -442,7 +442,7 @@ pliq rescore pliq_stepwise_01.csv -o pliq_scored_01.csv
 
 Slurm helpers in `examples/`:
 
-- SBATCH job template — edit `PLIQ_RUN_ROOT`, the singularity image, `conda activate <env>`, and paths.
+- `pliq_task_template.SBATCH` — SBATCH job template (default settings); edit `PLIQ_RUN_ROOT`, the environment activation, and the paths.
 - `generate_sbatch.sh` — slices every dataset in a `run_jobs.csv` into one SBATCH per chunk and writes `submit_all.sh`.
 
 > Note: `--no-tmscore` drops the `tm_TMscore` column, which makes `pliq` **NaN**
