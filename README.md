@@ -1,8 +1,12 @@
-# Protein-Ligand Interaction Quality (PLIQ) v6
+# Protein-Ligand Interaction Quality (PLIQ) v0.8
 
 Python package for end-to-end docking pose QA: ligand RMSD, interface RMSD, FNAT, **BINANA**, **PoseBusters**, **TM-score**, and a merged **PLIQ** score.
 
-Ligand atom correspondence is **OTMol-only**; **reflection is always disabled**. BINANA uses **built-in default cutoffs**. Hydrogen handling uses **scheme A by default** (no `obabel -p`); see [BINANA hydrogen modes](#binana-hydrogen-modes) below.
+**Scope.** PLIQ scores a predicted protein–ligand complex **against a known experimental reference
+structure** (benchmarking, method development, training/validation). It is not a confidence estimate and
+cannot rank poses of a new ligand for which no reference structure exists.
+
+Ligand atom correspondence is **OTMol-only**; **reflection is always disabled**. BINANA uses **built-in default cutoffs**. **BINANA hydrogens: by default all hydrogens are removed from the reference and the model (protein and ligand, `obabel -d`) before BINANA** — the setting used for every published PLIQ result; see [BINANA hydrogen modes](#binana-hydrogen-modes).
 
 **Docs:** [tutorial](docs/PLIQ_tutorial.ipynb) · [scoring](docs/scoring.md) · [HPC](docs/hpc.md) · [docs index](docs/README.md)
 
@@ -11,7 +15,8 @@ Ligand atom correspondence is **OTMol-only**; **reflection is always disabled**.
 Requires **Python 3.9+**, **git** (for OTMol), and a **C++ compiler** (`g++` or `c++`, for TM-score on first use).
 
 ```bash
-cd pliq_ver6
+git clone https://github.com/XDaiNYU/PLIQ.git
+cd PLIQ
 pip install .
 ```
 
@@ -58,7 +63,7 @@ python examples/7ZU2_DHT_model15/run_example.py
 `pip install .` already pulls OTMol from GitHub:
 
 ```bash
-cd pliq_ver6
+cd PLIQ
 pip install .
 python -c "import otmol; print('otmol OK')"
 ```
@@ -142,7 +147,7 @@ Upstream reference: **[https://zhanggroup.org/TM-score/](https://zhanggroup.org/
 
 | Component                        | PyPI? | Install                                                             |
 | -------------------------------- | ----- | ------------------------------------------------------------------- |
-| **PLIQ**                         | —     | `pip install .` in `pliq_ver6/`                                     |
+| **PLIQ**                         | —     | `pip install .` in `PLIQ/`                                          |
 | **Open Babel**                   | No    | `conda install -c conda-forge openbabel` (needs `obabel` on `PATH`) |
 | **BINANA**                       | —     | **bundled** in `pliq/_vendor/binana_python`                         |
 | **PoseBusters, RDKit, ProDy, …** | Yes   | installed by `pip install .`                                        |
@@ -155,7 +160,7 @@ Upstream reference: **[https://zhanggroup.org/TM-score/](https://zhanggroup.org/
 
 | Component      | PyPI?  | Where to get it                                                          | Install command                                                                              |
 | -------------- | ------ | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| **PLIQ**       | —      | this repo (`pliq_ver6/`)                                                 | `pip install .`                                                                              |
+| **PLIQ**       | —      | this repo (`PLIQ/`)                                                      | `pip install .`                                                                              |
 | **OTMol**      | **No** | [github.com/weixiaoqimath/otmol](https://github.com/weixiaoqimath/otmol) | included in `pip install .`; or `pip install git+https://github.com/weixiaoqimath/otmol.git` |
 | **TM-score**   | **No** | bundled `TMscore.cpp`                                                    | `pliq compile-tmscore` — **no manual path required**                                         |
 | **Open Babel** | **No** | system / conda                                                           | `conda install -c conda-forge openbabel`                                                     |
@@ -167,7 +172,7 @@ Upstream reference: **[https://zhanggroup.org/TM-score/](https://zhanggroup.org/
 ## Package layout
 
 ```text
-pliq_ver6/
+PLIQ/
   pyproject.toml          # pip metadata; declares otmol git dependency
   README.md
   pliq/                   # Python package
@@ -277,18 +282,18 @@ Expected headline score for this pose: `pliq` **≈ 0.928** (all four modules `r
 **Options:**
 
 
-| Parameter         | Default | Meaning                                                 |
-| ----------------- | ------- | ------------------------------------------------------- |
-| `binana_strip_h`  | `False` | Scheme A: keep dock H. `True` = scheme B (`obabel -d`). |
-| `run_posebusters` | `True`  | PoseBusters checks                                      |
-| `run_tmscore`     | `True`  | TM-score                                                |
-| `score_pliq`      | `True`  | Compute the PLIQ score and `pliq_term_*` columns        |
+| Parameter         | Default | Meaning                                                                                          |
+| ----------------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `binana_strip_h`  | `True`  | Remove all H (`obabel -d`) on reference + model before BINANA (default). `False` = inputs as-is. |
+| `run_posebusters` | `True`  | PoseBusters checks                                                                               |
+| `run_tmscore`     | `True`  | TM-score                                                                                         |
+| `score_pliq`      | `True`  | Compute the PLIQ score and `pliq_term_*` columns                                                 |
 
 
-**Scheme B example:**
+**Keep hydrogens as they are in the input files (not the default):**
 
 ```python
-df = run_pliq_from_pdbs(..., binana_strip_h=True)
+df = run_pliq_from_pdbs(..., binana_strip_h=False)
 ```
 
 **Metrics only (no PoseBusters / TM-score):**
@@ -303,20 +308,36 @@ Defaults: OTMol alignment (no reflection), BINANA built-in cutoffs, PoseBusters 
 
 ## BINANA hydrogen modes
 
-Neither scheme uses `obabel -p` (no added polar H).
+| Mode | CLI | Python | `binana_h_mode` column | Behaviour |
+|------|-----|--------|------------------------|-----------|
+| **strip (default)** | `--binana-h strip` (or nothing) | `binana_strip_h=True` | `strip_all` | `obabel -d` removes every H from the **reference and the model**, protein **and** ligand, before BINANA. |
+| keep | `--binana-h keep` | `binana_strip_h=False` | `as_is` | Files as given. |
 
+Why strip is the default: hydrogens are present only on one side in practice. In the JCIM benchmark no
+predicted model (AlphaFold3, Boltz-2, AF2-Multimer) and almost no ligand file contains hydrogens, while some
+crystal reference proteins do (e.g. 42 of 216 PoseBusters/Boltz-2 references). With `keep`, BINANA would see
+explicit hydrogens on the reference side only; removing them on both sides gives the same input for
+reference and model. This matters because BINANA uses different rules with and without explicit hydrogens:
+hydrogen-bond donors/acceptors are typed by different functions, the donor–H···acceptor angle test is applied
+only when both molecules carry hydrogens, and amines are charged (for salt bridges) by different rules. Adding
+hydrogens to crystal references instead would need a protonation model (pH, tautomers, protomers) whose
+errors could not be told apart from errors of the prediction. Without hydrogens, BINANA detects
+hydrogen bonds from heavy atoms: donor–acceptor distance ≤ 4.0 Å, followed by a geometric filter on the
+neighbour–donor–acceptor angles (sp2/sp3) that also keeps no more bonds per donor than it can have
+hydrogens (`_remove_extra_noh_hydrogen_bonds` in the bundled BINANA). Hydrogen bonds are therefore still
+counted. Signatures (reference and model) use heavy atoms only, through the OTMol ligand map.
 
-| Mode            | `binana_strip_h` | Behavior                                                                          |
-| --------------- | ---------------- | --------------------------------------------------------------------------------- |
-| **A (default)** | `False`          | Ref PDBs as-is (crystal: no H). Dock keeps predictor protein/ligand H if present. |
-| **B**           | `True`           | `obabel -d` strips H from **ref + dock** protein **and** ligand before BINANA.    |
+Legacy flags still work and mean the same as before: `--no-binana-obabel-h` and `--binana-strip-h` = strip;
+`--binana-keep-h` = keep; `--binana-obabel-ph X` = `obabel -p X` on both sides (not recommended: obabel names
+every added hydrogen "H", which BINANA drops as duplicate atoms, and renames ligand atoms, so PLIQ's
+atom-identity checks reject most poses and report `binana_error`). Contradicting combinations
+(e.g. `--binana-h keep --binana-strip-h`) are rejected.
 
+BINANA prints "Detected molecule with no hydrogen atoms" for every hydrogen-free file; this is expected
+with the default and is silenced since v0.8 (set `PLIQ_BINANA_VERBOSE=1` to see BINANA's messages).
 
-CLI / batch: `--binana-strip-h` for scheme B.
-
-Output column `binana_h_mode`: `as_is` or `strip_all`.
-
-**Note:** Small-molecule dock ligands are typically heavy-atom only; dock **protein** H (e.g. AF3) is what matters for scheme A. Peptide ligands (NCAA) may carry H on both protein and ligand.
+> Before v0.8 this README described "scheme A (keep H)" as the default, while the code (and all
+> published results) used strip. The code default has not changed; the documentation has been corrected.
 
 ## What `pip install` delivers
 
@@ -376,6 +397,8 @@ If `import otmol` is unavailable, affected ligand-mapping rows fail and are list
 
 ```text
 pliq run-all [--cases CASES.tsv] [--output-dir DIR] [--n-models N] [--no-binana]
+             [--binana-h {strip,keep}]
+pliq rescore RAW.csv [...] -o SCORED.csv [--score-config CFG.json] [--ablations all|a,b] [--summary-only]
 pliq compile-tmscore
 pliq info
 python -m pliq run-all ...
@@ -398,7 +421,9 @@ python examples/run_pliq_stepwise_hpc.py \
   --n-models 20
 ```
 
-BINANA: scheme A by default (no `obabel -p`). Scheme B: add `--binana-strip-h`.
+BINANA hydrogens: stripped on both sides by default (`--binana-h strip`); see
+[BINANA hydrogen modes](#binana-hydrogen-modes). Score part of a case with
+`--model-start A --model-stop B` (models A..B-1, written with their global `af_model_id`).
 
 Per-case file layout it expects:
 
@@ -409,7 +434,11 @@ Per-case file layout it expects:
 {path_docked}/posebusters_{pdb_id}/posebusters_{pdb_id}_model_{k}_aligned_protein.pdb
 ```
 
-Score the raw stepwise CSV afterwards so it has `pliq` / `pliq_term_*` columns (see [docs/scoring.md](docs/scoring.md)).
+Score the raw stepwise CSV afterwards so it has `pliq` / `pliq_term_*` columns (see [docs/scoring.md](docs/scoring.md)):
+
+```bash
+pliq rescore pliq_stepwise_01.csv -o pliq_scored_01.csv
+```
 
 Slurm helpers in `examples/`:
 
@@ -424,11 +453,50 @@ Slurm helpers in `examples/`:
 
 ## Scores
 
-The merged raw-metrics table is scored as:
+The merged raw-metrics table is scored by `pliq.scoring.score_edockq_stepwise(df)` (or `pliq rescore`; the old
+module name `pliq_edockq_scoring` still works for existing scripts):
 
 ```text
 pliq = term_4 × (B6×H + k_i + k_l) / 3 × TM
 ```
+
+The default formula is fixed so that results are comparable between studies.
+
+### Choosing a threshold
+
+PLIQ is a continuous score, and a threshold is an application choice. Based on the distributions of PLIQ and of
+its terms in the JCIM benchmarks (see the paper and its Supporting Information), we recommend:
+
+- **0.8** for small molecules when every criterion must be met (a pose that fails any PoseBusters check
+  cannot reach 0.8);
+- **0.7** as a less strict working threshold for small molecules;
+- about **0.6** for peptide and ncAA peptide complexes, whose scores are lower overall;
+- in addition, require all PoseBusters checks to pass (`term_4 = 1`) whenever physical validity must be
+  guaranteed.
+
+A threshold must be recalibrated whenever the weights are changed (below).
+
+### Custom weights and ablations (v0.8, optional)
+
+The default formula is fixed. For applications that weight the terms differently, `ScoreConfig`
+generalises it without touching `pliq`:
+
+```
+pliq_cfg = PB^a × (w_I·I + w_i·k_i + w_l·k_l) / (w_I + w_i + w_l) × TM^b
+  I ∈ {B6xH (default), B6, H, fnat};  k_i = 1/(1+(iRMSD/d0_i)²);  k_l = 1/(1+(LRMSD/d0_l)²)
+  defaults: w = (1, 1, 1), a = 2, b = 1, d0_i = 1.5 Å, d0_l = 8.5 Å, BINANA level "default"  →  pliq_cfg == pliq
+```
+
+```bash
+echo '{"w_interaction": 2, "w_kernel_i": 1, "w_kernel_l": 1}' > interaction_heavy.json
+pliq rescore raw.csv -o scored.csv --score-config interaction_heavy.json --name ia2   # adds pliq_ia2
+pliq rescore raw.csv -o scored.csv --ablations all --summary-only                     # adds pliq_abl_*
+```
+
+`pliq.scoring.ABLATIONS` lists one-change-at-a-time variants (no PoseBusters
+term, linear PoseBusters term, no TM term, no interaction / k_i / k_l term, B6 or H only, FNAT instead of
+BINANA, halved / doubled d0, other BINANA levels, ver6 edge rules, and `pb_missing="skip"`, which leaves out
+PoseBusters checks that PoseBusters could not compute instead of counting them as failed).
 
 See [docs/scoring.md](docs/scoring.md) for the per-term derivation.
 

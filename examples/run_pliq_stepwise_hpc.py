@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Stepwise PLIQ ver5 driver for HPC.
+Stepwise PLIQ driver for HPC (ver8: same computation as ver7; adds --model-start/--model-stop,
+--binana-h, and private temporary files for PoseBusters).
 
 This is the ver5 successor of ``run_plq_stepwise_hpc_ver*.py``. Behaviour and CLI are
 the SAME as before, only the package was renamed ``plq`` -> ``pliq``. It computes the
@@ -21,7 +22,7 @@ physical atom in the docked ligand maps to the same physical atom in the referen
 HPC usage
 ---------
 Either:
-1. ``pip install .`` the ``pliq_ver6`` package, then run this script from anywhere
+1. ``pip install .`` the PLIQ package, then run this script from anywhere
    (``import pliq`` already on path); or
 2. Run from the distribution root (the directory that contains ``pliq/config.py``); this
    script also prepends that root automatically (see ``_ensure_pliq_importable``).
@@ -29,6 +30,13 @@ Either:
 You still need ``import otmol`` (pip: ``git+https://github.com/weixiaoqimath/otmol.git``;
 sibling ``otmol_package/`` is still auto-added as fallback) and
 ``obabel`` on PATH for BINANA / PoseBusters conversions.
+
+BINANA hydrogens: ``--binana-h strip`` (DEFAULT, = ver6/ver7 and the JCIM benchmark) removes all H
+from reference + model, protein + ligand (obabel -d) before BINANA; hydrogen bonds are then found
+from donor/acceptor heavy-atom geometry. ``keep`` uses the inputs as-is. The legacy flags
+(--no-binana-obabel-h / --binana-strip-h / --binana-keep-h / --binana-obabel-ph) still work; obabel -p
+(--binana-obabel-ph) is not recommended: it names every added hydrogen "H" (BINANA drops them as
+duplicate atoms) and renames ligand atoms, so PLIQ's atom-identity checks reject most rows.
 
 BINANA uses built-in defaults. Override cutoffs with
 ``--interaction-criteria-xlsx /path/to/criteria.(xlsx|json)`` (needs ``openpyxl`` for xlsx).
@@ -85,6 +93,8 @@ _ensure_pliq_importable()
 import argparse
 import os
 import re
+import shutil
+import tempfile
 from typing import Dict, List, Optional
 
 import pandas as pd
@@ -93,6 +103,7 @@ from tqdm import tqdm
 from pliq.binana_interaction_criteria import (
     load_binana_get_all_interaction_kwargs_from_path,
 )
+import pliq as _pliq_pkg
 from pliq.config import resolve_binana_python, resolve_tmscore_paths
 from pliq.edockq import binana_recall as BR
 from pliq.edockq import helpers as H
@@ -138,11 +149,14 @@ def run_posebusters_one(
     docked_folder = path_docked / f"posebusters_{case_name}"
     pred_pdb_path = docked_folder / f"posebusters_{case_name}_model_{af_model_id}_aligned_ligand.pdb"
     cond_file = docked_folder / f"posebusters_{case_name}_model_{af_model_id}_aligned_protein.pdb"
-    pred_mol2_path = pred_pdb_path.with_suffix(".mol2")
-    true_mol2_path = true_pdb_path.with_suffix(".mol2")
-
     if not pred_pdb_path.is_file() or not true_pdb_path.is_file() or not cond_file.is_file():
         return None
+    # ver8: the temporary MOL2 files go to a private directory (ver7 wrote them next to the input
+    # PDBs, so concurrent tasks sharing one reference ligand could overwrite each other's file).
+    # Same obabel command on the same input path, so the MOL2 content is unchanged.
+    tmp_dir = Path(tempfile.mkdtemp(prefix="pliq_pb_"))
+    pred_mol2_path = tmp_dir / pred_pdb_path.with_suffix(".mol2").name
+    true_mol2_path = tmp_dir / ("ref_" + true_pdb_path.with_suffix(".mol2").name)
 
     buster = PoseBusters(config="redock")
     ok = False
@@ -171,12 +185,7 @@ def run_posebusters_one(
         except Exception:
             pass
         finally:
-            for p in (pred_mol2_path, true_mol2_path):
-                if p.exists():
-                    try:
-                        p.unlink()
-                    except OSError:
-                        pass
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     if not ok and fallback_pdb and MolFromPDBFile is not None:
         try:
@@ -258,6 +267,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         "No data_posebusters required; bundled TMscore.cpp + cache used if no binary here.",
     )
     ap.add_argument("--n-models", type=int, default=20)
+    ap.add_argument(
+        "--model-start",
+        type=int,
+        default=0,
+        help="ver8: first model index to score (global index, written as af_model_id). Default 0.",
+    )
+    ap.add_argument(
+        "--model-stop",
+        type=int,
+        default=None,
+        help="ver8: exclusive end of the model range (default --n-models). Replaces the staging wrapper "
+        "run_pliq_stepwise_model_range.py: ids are global from the first row on.",
+    )
     ap.add_argument("--no-binana", action="store_true")
     ap.add_argument("--no-posebusters", action="store_true")
     ap.add_argument("--no-tmscore", action="store_true")
@@ -294,7 +316,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Alias for default (obabel -d, no -p). Kept for backward-compatible SBATCH.",
     )
+    ap.add_argument(
+        "--binana-h",
+        choices=("strip", "keep"),
+        default=None,
+        help="ver8: BINANA hydrogen preparation. strip (DEFAULT; obabel -d on ref+dock protein+ligand, as in "
+        "ver6/ver7) or keep (input files as they are). Omit to use the legacy flags/default.",
+    )
     args = ap.parse_args(argv)
+    model_stop = args.n_models if args.model_stop is None else args.model_stop
+    if not (0 <= args.model_start < model_stop):
+        ap.error(f"empty model range [{args.model_start}, {model_stop})")
 
     LM.require_otmol_importable()
     print("run_pliq_stepwise: OTMol import OK (ligand RMSD + BINANA mapping are OTMol-only).", file=sys.stderr)
@@ -335,10 +367,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             binana_gkwargs = load_binana_get_all_interaction_kwargs_from_path(
                 crit, tier=args.binana_criteria_tier
             )
-    binana_obabel_ph, binana_strip_h = BR.resolve_binana_h_settings(
-        args.binana_obabel_ph,
-        force_no_obabel_ph=args.no_binana_obabel_h,
-        keep_h=args.binana_keep_h,
+    try:
+        binana_obabel_ph, binana_strip_h = BR.resolve_binana_h_mode(
+            args.binana_h,
+            legacy_obabel_ph=args.binana_obabel_ph,
+            force_no_obabel_ph=args.no_binana_obabel_h,
+            keep_h=args.binana_keep_h,
+        )
+    except ValueError as e:
+        ap.error(str(e))
+    print(
+        f"run_pliq_stepwise: BINANA H mode = {BR.binana_h_mode_label(binana_obabel_ph, binana_strip_h)}; "
+        f"models [{args.model_start}, {model_stop})",
+        file=sys.stderr,
     )
     args.per_model_dir.mkdir(parents=True, exist_ok=True)
     args.saved_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -354,7 +395,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for _index, row in tqdm(df_subset.iterrows(), total=len(df_subset), desc="cases"):
         case_name = row["pdb_id"]
 
-        for af_model_id in range(0, args.n_models):
+        for af_model_id in range(args.model_start, model_stop):
             alpha2, BCI2 = None, None
             assignment2 = None
             dock_to_ref: dict = {}
@@ -498,6 +539,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     )
 
                 # ----- STEP 4e: BINANA -----
+                # ver7: record which code produced the row (provenance).
+                rec["pliq_version"] = _pliq_pkg.__version__
+                rec["pliq_code_root"] = str(Path(_pliq_pkg.__file__).resolve().parent.parent)
                 rec["binana_error"] = ""
                 bpath = Path(binana_python)
                 if not args.no_binana:

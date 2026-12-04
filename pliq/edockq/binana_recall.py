@@ -17,6 +17,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Dict, List, Optional, Tuple
+import contextlib
+import os
 
 from . import helpers as H
 from . import ligand_mapping as LM
@@ -75,6 +77,74 @@ def resolve_binana_h_settings(
     return None, True
 
 
+# ver8: one switch for BINANA hydrogen preparation. The DEFAULT stays "strip" (obabel -d on
+# reference + model, protein + ligand), i.e. exactly what ver6/ver7 and the JCIM benchmark used.
+BINANA_H_MODES = ("strip", "keep", "protonate")
+DEFAULT_BINANA_H_MODE = "strip"
+DEFAULT_BINANA_PROTONATE_PH = 7.4
+
+
+def resolve_binana_h_mode(
+    mode: Optional[str] = None,
+    *,
+    ph: Optional[float] = None,
+    legacy_obabel_ph: Optional[float] = None,
+    force_no_obabel_ph: bool = False,
+    keep_h: bool = False,
+) -> Tuple[Optional[float], bool]:
+    """Return (obabel_ph, strip_h) for ``--binana-h {strip,keep,protonate}``.
+
+    ``mode=None`` falls back to the legacy flags (same result as ver7
+    :func:`resolve_binana_h_settings`), whose default is ``strip``.
+      strip      obabel -d on ref + dock protein and ligand (default; ver6/ver7 behaviour)
+      keep       inputs as-is (crystal references carry no H; predicted models may)
+      protonate  obabel -p <ph> (default 7.4) on ref + dock, no -d. API only, not offered on the command
+                 line: obabel -p names every added hydrogen "H" (BINANA drops them as duplicate atoms) and
+                 renames ligand residues/atoms, so the atom-identity checks reject most rows (ver8 test runs).
+    Legacy flags that contradict an explicit mode raise ``ValueError``.
+    """
+    if mode is None:
+        return resolve_binana_h_settings(
+            legacy_obabel_ph, force_no_obabel_ph=force_no_obabel_ph, keep_h=keep_h
+        )
+    mode = str(mode).strip().lower()
+    if mode not in BINANA_H_MODES:
+        raise ValueError(f"--binana-h must be one of {BINANA_H_MODES}, got {mode!r}")
+    if keep_h and mode != "keep":
+        raise ValueError(f"--binana-keep-h contradicts --binana-h {mode}")
+    if legacy_obabel_ph is not None and mode != "protonate":
+        raise ValueError(f"--binana-obabel-ph contradicts --binana-h {mode}")
+    if force_no_obabel_ph and mode != "strip":
+        raise ValueError(f"--no-binana-obabel-h contradicts --binana-h {mode}")
+    if mode == "strip":
+        return None, True
+    if mode == "keep":
+        return None, False
+    if ph is None:
+        ph = legacy_obabel_ph if legacy_obabel_ph is not None else DEFAULT_BINANA_PROTONATE_PH
+    return float(ph), False
+
+
+def binana_h_mode_label(obabel_ph: Optional[float], strip_h: bool) -> str:
+    """Value of the ``binana_h_mode`` column (ver7 wrote "as_is" also for obabel -p runs)."""
+    if strip_h:
+        return "strip_all"
+    if obabel_ph is not None:
+        return f"obabel_p{float(obabel_ph):g}"
+    return "as_is"
+
+
+@contextlib.contextmanager
+def _binana_quiet():
+    """Silence BINANA console output (e.g. "Detected molecule with no hydrogen atoms", which is
+    expected after obabel -d). Set PLIQ_BINANA_VERBOSE=1 to see it."""
+    if os.environ.get("PLIQ_BINANA_VERBOSE", "").strip() not in ("", "0"):
+        yield
+        return
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        yield
+
+
 def _strip_hydrogens_obabel(in_pdb: str, out_pdb: str) -> None:
     """Remove all hydrogens (scheme B). Preserves heavy-atom residue IDs and types."""
     subprocess.run(
@@ -123,7 +193,8 @@ def heavy_residue_atom_keys_from_pdbqt(
         from binana._structure.mol import Mol
 
         mol = Mol()
-        mol.load_pdb_file(str(pdbqt_path))
+        with _binana_quiet():
+            mol.load_pdb_file(str(pdbqt_path))
     finally:
         sys.path[:] = old_path
 
@@ -138,6 +209,55 @@ def heavy_residue_atom_keys_from_pdbqt(
     return keys
 
 
+def heavy_residue_atom_key_counts_from_pdb(pdb_path: str) -> Counter:
+    """ver7: multiset of heavy-atom ``(resseq, resname, atomname)`` keys (duplicates counted)."""
+    keys: Counter = Counter()
+    for line in Path(pdb_path).read_text().splitlines():
+        if not (line.startswith("ATOM") or line.startswith("HETATM")):
+            continue
+        if _is_hydrogen_pdb_line(line):
+            continue
+        keys[(int(line[22:26]), line[17:20].strip(), line[12:16].strip())] += 1
+    return keys
+
+
+def binana_loaded_key_counts_from_pdbqt(
+    pdbqt_path: str,
+    binana_python: Path,
+) -> Tuple[Counter, int, int, List[Tuple[str, int, str, str]]]:
+    """ver7: load a PDBQT exactly as BINANA does.
+
+    Returns (heavy-atom key multiset as loaded by BINANA, atoms BINANA loaded, ATOM/HETATM
+    lines in the file, examples of atom identities that occur more than once in the file).
+    BINANA silently skips a protein atom whose (atomName, resSeq, resName, chain) was already
+    loaded, so ``loaded < lines`` means atoms were dropped.
+    """
+    binana_python = Path(binana_python).resolve()
+    old_path = sys.path[:]
+    sys.path.insert(0, str(binana_python))
+    try:
+        from binana._structure.mol import Mol
+
+        mol = Mol()
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            mol.load_pdb_file(str(pdbqt_path))
+    finally:
+        sys.path[:] = old_path
+
+    keys: Counter = Counter()
+    for atom in mol.all_atoms.values():
+        if str(atom.element or "").upper() == "H":
+            continue
+        keys[(int(atom.resid), str(atom.residue or "").strip(), str(atom.atom_name or "").strip())] += 1
+    lines = [
+        ln for ln in Path(pdbqt_path).read_text().splitlines()
+        if ln.startswith("ATOM") or ln.startswith("HETATM")
+    ]
+    ident = Counter((ln[21:22], int(ln[22:26]), ln[17:20].strip(), ln[12:16].strip()) for ln in lines)
+    dups = sorted(k for k, v in ident.items() if v > 1)[:5]
+    return keys, len(mol.all_atoms), len(lines), dups
+
+
 def verify_pdbqt_preserves_residue_keys(
     prep_pdb: str,
     pdbqt_path: str,
@@ -145,18 +265,81 @@ def verify_pdbqt_preserves_residue_keys(
     *,
     label: str = "",
 ) -> None:
-    """Raise ``ValueError`` if PDBQT conversion dropped or renamed heavy-atom residues."""
-    src = heavy_residue_atom_keys_from_pdb(prep_pdb)
-    qt = heavy_residue_atom_keys_from_pdbqt(pdbqt_path, binana_python)
+    """Raise ``ValueError`` if PDBQT conversion or BINANA loading lost, renamed or merged atoms.
+
+    ver7 (stricter than ver6): compares multisets instead of sets, and requires BINANA to load
+    every PDBQT atom. ver6 compared sets, so two identical receptor copies (every atom twice)
+    passed the check while BINANA silently kept only the first copy.
+    """
+    src = heavy_residue_atom_key_counts_from_pdb(prep_pdb)
+    qt, n_loaded, n_lines, dups = binana_loaded_key_counts_from_pdbqt(pdbqt_path, binana_python)
+    tag = f"{label}: " if label else ""
+    if n_loaded != n_lines:
+        raise ValueError(
+            f"{tag}BINANA dropped duplicate atoms (loaded={n_loaded} of pdbqt={n_lines}; "
+            f"atoms sharing chain/resSeq/resName/atomName, e.g. {dups!r})"
+        )
     if src == qt:
         return
-    missing = sorted(src - qt)[:5]
-    extra = sorted(qt - src)[:5]
-    tag = f"{label}: " if label else ""
+    missing = sorted((src - qt).keys())[:5]
+    extra = sorted((qt - src).keys())[:5]
     raise ValueError(
-        f"{tag}PDBQT residue keys mismatch (prep={len(src)} pdbqt={len(qt)}); "
+        f"{tag}PDBQT residue keys mismatch (prep={sum(src.values())} pdbqt={sum(qt.values())}); "
         f"missing_from_pdbqt={missing!r}; extra_in_pdbqt={extra!r}"
     )
+
+
+ALTLOC_TWIN_CA_TOL = 1.0  # Å; duplicated CA closer than this = same residue in another conformation
+
+
+def collapse_altloc_twins(in_pdb: str, out_pdb: str, protein_resnames) -> int:
+    """ver7: drop alternate-conformation twins whose altloc indicator was stripped.
+
+    Within one protein residue (resSeq, iCode, resName), an atom name occurring more than once
+    is an alternate conformation only if the residue's CA copies (if duplicated) lie within
+    ``ALTLOC_TWIN_CA_TOL``; then the first occurrence is kept, exactly what BINANA would have
+    kept. Duplicates whose CA copies are far apart are *different* residues sharing a number
+    (e.g. a second receptor copy) and are left in place so that the key check rejects them.
+    Returns the number of dropped atom lines; writes ``out_pdb`` only if something was dropped.
+    """
+    lines = Path(in_pdb).read_text().splitlines()
+    groups: Dict[Tuple[str, str, str], List[int]] = defaultdict(list)
+    for i, ln in enumerate(lines):
+        if ln.startswith(("ATOM", "HETATM")) and ln[17:20].strip() in protein_resnames:
+            groups[(ln[22:26], ln[26:27], ln[17:20])].append(i)
+    drop: set = set()
+    for idxs in groups.values():
+        names = Counter(lines[i][12:16].strip() for i in idxs)
+        if all(v == 1 for v in names.values()):
+            continue
+        ca = [
+            (float(lines[i][30:38]), float(lines[i][38:46]), float(lines[i][46:54]))
+            for i in idxs if lines[i][12:16].strip() == "CA"
+        ]
+        if len(ca) > 1 and max(math.dist(ca[0], c) for c in ca[1:]) >= ALTLOC_TWIN_CA_TOL:
+            continue
+        seen: set = set()
+        for i in idxs:
+            n = lines[i][12:16].strip()
+            if n in seen:
+                drop.add(i)
+            seen.add(n)
+    if drop:
+        Path(out_pdb).write_text("\n".join(ln for i, ln in enumerate(lines) if i not in drop) + "\n")
+    return len(drop)
+
+
+def _binana_protein_resnames() -> set:
+    from .. import config as _cfg
+
+    binana_python = str(_cfg.resolve_binana_python())
+    old_path = sys.path[:]
+    sys.path.insert(0, binana_python)
+    try:
+        from binana._structure.consts import protein_resnames
+    finally:
+        sys.path[:] = old_path
+    return {str(r).strip() for r in protein_resnames}
 
 
 def _prepare_pdb_for_binana(
@@ -167,7 +350,8 @@ def _prepare_pdb_for_binana(
     *,
     strip_h: bool,
 ) -> str:
-    """Force chain ID; optionally strip all H with obabel -d before PDB→PDBQT.
+    """Force chain ID; collapse stripped-altloc twins (ver7); optionally strip all H with
+    obabel -d before PDB→PDBQT.
 
     Writes only to ``workdir`` (typically a ``TemporaryDirectory``); never modifies
     ``pdb_path`` in place.
@@ -176,6 +360,9 @@ def _prepare_pdb_for_binana(
         H.write_forced_chain_pdb(pdb_path, chain_id, workdir / f"{basename}_chain.pdb")
         or pdb_path
     )
+    dedup = workdir / f"{basename}_chain_dedup.pdb"
+    if collapse_altloc_twins(chained, str(dedup), _binana_protein_resnames()):
+        chained = str(dedup)
     if not strip_h:
         return chained
     stripped = workdir / f"{basename}_noh.pdb"
@@ -228,8 +415,7 @@ def run_binana_collect(
             from binana import interactions, load_ligand_receptor
             from binana.output import dictionary
 
-            buf_out, buf_err = io.StringIO(), io.StringIO()
-            with redirect_stdout(buf_out), redirect_stderr(buf_err):
+            with _binana_quiet():
                 lig_mol, rec_mol = load_ligand_receptor.from_files(
                     str(lig_qt), str(rec_qt)
                 )
@@ -272,7 +458,8 @@ def load_binana_ligand_atom_table(
             from binana._structure.mol import Mol
 
             lig_mol = Mol()
-            lig_mol.load_pdb_file(str(lig_qt))
+            with _binana_quiet():
+                lig_mol.load_pdb_file(str(lig_qt))
         finally:
             sys.path[:] = old_path
 
@@ -816,7 +1003,7 @@ def compute_binana_recall_row(
     remap_dock = bool(dock_to_ref)  # OTMol ligand map active for BOTH ref and dock BINANA sides
 
     out: Dict[str, Any] = {
-        "binana_h_mode": "strip_all" if strip_h else "as_is",
+        "binana_h_mode": binana_h_mode_label(obabel_ph, strip_h),
         "binana_ligand_map_src": map_src,
         "binana_ligand_map_n": len(dock_to_ref),
         "binana_ligand_binana_to_rdkit_n": len(binana_pdbindex_to_rdkit),

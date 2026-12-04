@@ -4,6 +4,78 @@ All notable changes to **PLIQ** are documented here.
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] — 2026-11-29 (PLIQ ver8)
+
+Starts from 0.7.0 and also includes the changes of 0.6.3, which was released in parallel.
+**The default computation and the default score are unchanged**: on 195 regression poses every raw column and
+`pliq` are identical to 0.7.0, and a full rerun of all JCIM benchmark datasets reproduces the 0.7.0 results.
+
+### Fixed
+
+- **Documentation of BINANA hydrogens** (reviewer report): the README said the default kept hydrogens
+  ("scheme A") while the code — and every published result — removed all hydrogens on reference and model
+  (`obabel -d`). The code default is unchanged (strip); README, docstrings and option help now say so and
+  explain how BINANA finds hydrogen bonds without hydrogens.
+- **`pliq info` reported "TM-score binary: not built yet"** after `pliq compile-tmscore` when no data root
+  (`data_posebusters/`) exists, e.g. after `pip install`. The TM-score lookup no longer depends on the data root.
+- **BINANA console spam**: "Detected molecule with no hydrogen atoms…" was printed for every hydrogen-free file
+  (expected with the default). Silenced; `PLIQ_BINANA_VERBOSE=1` shows BINANA's messages.
+- **Scoring module not installed by pip**: `pliq_edockq_scoring.py` lived outside the package, so
+  `run_pliq_from_pdbs(score_pliq=True)` only worked from the source tree. Moved to `pliq.scoring`; the old
+  module name re-exports it.
+- **PoseBusters temporary MOL2 files** were written next to the input PDBs, so concurrent tasks sharing one
+  reference ligand could overwrite each other's file (and input directories were written to). They now go to a
+  private temporary directory (same obabel command, same content).
+
+### Added
+
+- `--binana-h {strip,keep}` in the HPC runner and `pliq run-all`; default `strip`. Legacy flags keep their
+  meaning; contradicting combinations are rejected. `binana_h_mode` now records `obabel_p<pH>` for runs with
+  the legacy `--binana-obabel-ph` (0.7.0 wrote `as_is`). That legacy obabel -p path is documented as not
+  recommended: in test runs (Astex, ncAA) every pose failed PLIQ's atom-identity checks, because obabel names
+  all added hydrogens "H" (BINANA drops them as duplicates) and renames ligand atoms.
+- `--model-start / --model-stop` in `examples/run_pliq_stepwise_hpc.py` (global `af_model_id` from the first row;
+  replaces the staging wrapper that left local ids when a task was killed).
+- `pliq.scoring.ScoreConfig`, `pliq_with_config`, `add_custom_pliq`, `ABLATIONS`, `add_ablation_columns` and the
+  `pliq rescore` command: custom weights / exponents / kernel scales / interaction term / BINANA level and
+  one-change-at-a-time ablations, written to extra columns. `pliq` always stays the default formula
+  (`ScoreConfig()` reproduces it bit for bit; tests/test_ver8.py).
+- README: scope statement (PLIQ needs an experimental reference), hydrogen-mode table, custom weights.
+
+## [0.7.0] — 2026-11-26 (PLIQ ver7)
+
+Starts from the 0.6.2 code used for the originally submitted JCIM results.
+
+### Fixed
+
+- **BINANA residue numbers ≥ 1000** (`_vendor/binana_python/binana/_structure/atom.py`): BINANA read
+  resSeq from columns 24–26 (`line[23:26]`), so 1000 → 0 and 1066 → 66. PLIQ's key check then raised
+  "PDBQT residue keys mismatch" and the pose's BINANA terms were discarded. Now reads columns 23–26
+  (`line[22:26]`); identical for resSeq < 1000.
+- **Silent loss of duplicate receptor atoms**: BINANA skips a protein atom whose chain/resSeq/resName/atom
+  name was already loaded. ver6 compared key *sets*, so a receptor holding two identical copies passed and
+  BINANA kept only the first copy (zero reference interactions when the ligand sits on the second copy).
+  `verify_pdbqt_preserves_residue_keys` now compares *multisets* and requires BINANA to load every
+  PDBQT atom; otherwise it raises "BINANA dropped duplicate atoms".
+- **Alternate-conformation twins without altloc letters** (`collapse_altloc_twins`, run before obabel):
+  inside one protein residue, a repeated atom name whose residue CA copies lie within 1.0 Å is an
+  alternate conformation; the first occurrence is kept (what BINANA kept in ver6, so results are
+  unchanged). Repeats whose CA copies are farther apart are different residues or a second receptor
+  copy and are left for the key check to reject.
+
+### Changed
+
+- **B6 / H edge cases** (`pliq_edockq_scoring.py`), judged on the reference pose:
+  no six-type contact → B6 = 1 (as before); no hydrophobic contact → **H = 1** (ver6: 0);
+  neither → **B6 = H = NaN**, `pliq_binana_status = "ref_no_interactions"` (ver6: B6 = 1, H = 0);
+  BINANA failure → **NaN**, `pliq_binana_status = "binana_error"` (ver6: B6 = 1, H = 0).
+  NaN terms make `eDockQ6_*` / `pliq` NaN, so such poses are flagged instead of scored.
+
+### Added
+
+- `pliq_binana_status` column in scored output; `pliq_version` and `pliq_code_root` columns in
+  `examples/run_pliq_stepwise_hpc.py` raw rows.
+
 ## [0.6.3] — 2026-09-04
 
 ### Added

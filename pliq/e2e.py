@@ -216,7 +216,7 @@ def run_pliq_from_pdbs(
 
     can_score = score_pliq
     if can_score:
-        from pliq_edockq_scoring import PB_SOURCE
+        from pliq.scoring import PB_SOURCE
 
         missing_pb = any(col not in df.columns for col in PB_SOURCE.values())
         if missing_pb or rec.get("pb_error") not in (None, "", "disabled"):
@@ -225,7 +225,7 @@ def run_pliq_from_pdbs(
             can_score = False
 
     if can_score:
-        import pliq_edockq_scoring as S
+        import pliq.scoring as S
 
         df = S.score_edockq_stepwise(df)
 

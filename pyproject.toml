@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pliq"
-version = "0.6.3"
+version = "0.8.0"
 description = "Protein-Ligand Interaction Quality (PLIQ): end-to-end docking pose QA (BINANA, PoseBusters, TM-score)"
 readme = "README.md"
 requires-python = ">=3.9"

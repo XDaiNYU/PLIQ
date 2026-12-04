@@ -223,8 +223,11 @@ class Atom:
         self.pdb_index = line[6:12].strip()
 
         # It's possible the pdbqt might not have any resid entries.
+        # PLIQ ver7 patch: PDB resSeq occupies columns 23-26 (line[22:26]). Upstream BINANA read
+        # line[23:26], which dropped the thousands digit (1000 -> 0, 1066 -> 66). Identical for
+        # resSeq < 1000 because column 23 is blank there.
         try:
-            self.resid = int(line[23:26])
+            self.resid = int(line[22:26])
         except:
             pass
 
